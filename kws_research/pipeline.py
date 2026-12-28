@@ -1,4 +1,4 @@
-"""End-to-end pipeline: seeds -> expansion + imports -> merge -> enrich -> cluster -> export."""
+"""End-to-end pipeline: seeds -> expansion + imports -> merge -> enrich -> cluster -> bucket -> map pages -> export."""
 
 from __future__ import annotations
 
@@ -7,9 +7,11 @@ from pathlib import Path
 from typing import Callable
 
 from .analyze import enrich
+from .buckets import assign_buckets
 from .cluster import cluster_keywords
 from .expand import Fetcher, GoogleSuggest, expand_seeds
 from .export import export_all
+from .pages import find_conflicts, load_pages, map_pages
 from .sources import import_export
 
 
@@ -35,8 +37,15 @@ def run(seeds: list[str], out_dir: str | Path, imports: list[str | Path] = (), e
         fetch: Fetcher | None = None, depth: int = 1, lang: str = "en", country: str = "us",
         brand_terms: list[str] | None = None, negatives: list[str] | None = None,
         cluster_threshold: float = 0.5, min_words: int = 1, max_words: int = 10,
-        log: Callable[[str], None] = print, **query_opts) -> dict:
+        pages: str | Path | None = None, log: Callable[[str], None] = print, **query_opts) -> dict:
     records: dict[str, dict] = {}
+    claims, conflicts = [], None
+    if pages:  # read first, so a bad file fails before the slow autocomplete step
+        claims, skipped = load_pages(pages)
+        conflicts = find_conflicts(claims)
+        log(f"Pages: {len(claims)} target keywords on {len({c['page'] for c in claims})} pages, "
+            f"{len(conflicts)} claimed by more than one page"
+            + (f" ({skipped} rows skipped: no page)" if skipped else ""))
 
     if expand and seeds:
         fetch = fetch or GoogleSuggest(lang=lang, country=country)
@@ -54,8 +63,11 @@ def run(seeds: list[str], out_dir: str | Path, imports: list[str | Path] = (), e
 
     rows = enrich(records, brand_terms=brand_terms, negatives=negatives, min_words=min_words, max_words=max_words)
     clusters = cluster_keywords(rows, threshold=cluster_threshold)
+    assign_buckets(rows, clusters)
+    map_pages(rows, clusters, claims)
     meta = {"Date": date.today().isoformat(), "Seeds": ", ".join(seeds), "Language / Country": f"{lang} / {country}",
-            "Imports": ", ".join(Path(p).name for p in imports) or "-"}
-    files = export_all(out_dir, rows, clusters, meta)
+            "Imports": ", ".join(Path(p).name for p in imports) or "-",
+            "Existing pages file": Path(pages).name if pages else "-"}
+    files = export_all(out_dir, rows, clusters, meta, conflicts)
     log(f"Done: {len(rows)} keywords in {len(clusters)} clusters -> {Path(out_dir)}")
-    return {"rows": rows, "clusters": clusters, "files": files}
+    return {"rows": rows, "clusters": clusters, "files": files, "conflicts": conflicts or []}

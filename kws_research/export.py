@@ -6,10 +6,14 @@ import csv
 from collections import Counter
 from pathlib import Path
 
-KEYWORD_COLUMNS = ["keyword", "score", "cluster", "intent_auto", "intent_tool", "funnel", "type", "content_type",
-                   "volume", "kd", "cpc", "position", "impressions", "url", "words", "hits", "best_rank",
-                   "local", "has_year", "seed", "sources"]
-CLUSTER_COLUMNS = ["cluster", "size", "total_volume", "avg_kd", "avg_score", "dominant_intent", "content_type", "keywords"]
+from .buckets import BUCKETS
+
+KEYWORD_COLUMNS = ["keyword", "score", "cluster", "bucket", "bucket_reason", "existing_page", "page_conflict",
+                   "intent_auto", "intent_tool", "funnel", "type", "content_type", "volume", "kd", "cpc",
+                   "position", "impressions", "url", "words", "hits", "best_rank", "local", "has_year", "seed", "sources"]
+CLUSTER_COLUMNS = ["cluster", "size", "total_volume", "avg_kd", "avg_score", "dominant_intent", "content_type",
+                   "primary", "secondary", "tertiary", "related", "blog", "existing_pages", "keywords"]
+CONFLICT_COLUMNS = ["keyword", "match", "page_count", "pages", "claims"]
 
 
 def write_csv(path: Path, rows: list[dict], columns: list[str]) -> None:
@@ -20,17 +24,23 @@ def write_csv(path: Path, rows: list[dict], columns: list[str]) -> None:
             w.writerow({c: ("" if r.get(c) is None else r.get(c)) for c in columns})
 
 
-def summary_rows(rows: list[dict], clusters: list[dict], meta: dict) -> list[tuple[str, object]]:
+def summary_rows(rows: list[dict], clusters: list[dict], meta: dict,
+                 conflicts: list[dict] | None = None) -> list[tuple[str, object]]:
     out: list[tuple[str, object]] = [(k, v) for k, v in meta.items()]
     out += [("Total keywords", len(rows)), ("Total clusters", len(clusters)),
             ("Keywords with volume data", sum(1 for r in rows if r.get("volume")))]
+    if conflicts is not None:
+        out.append(("Keywords claimed by more than one page", len(conflicts)))
+    counts = Counter(r["bucket"] for r in rows)
+    out += [(f"Bucket: {b}", counts[b]) for b in BUCKETS]
     for label, key in (("Intent", "intent_auto"), ("Type", "type"), ("Funnel", "funnel")):
         for value, count in Counter(r[key] for r in rows).most_common():
             out.append((f"{label}: {value}", count))
     return out
 
 
-def write_xlsx(path: Path, rows: list[dict], clusters: list[dict], meta: dict) -> bool:
+def write_xlsx(path: Path, rows: list[dict], clusters: list[dict], meta: dict,
+               conflicts: list[dict] | None = None) -> bool:
     try:
         from openpyxl import Workbook
         from openpyxl.styles import Font, PatternFill
@@ -59,7 +69,7 @@ def write_xlsx(path: Path, rows: list[dict], clusters: list[dict], meta: dict) -
     ws.append(["Metric", "Value"])
     for cell in ws[1]:
         cell.font, cell.fill = header_font, header_fill
-    for k, v in summary_rows(rows, clusters, meta):
+    for k, v in summary_rows(rows, clusters, meta, conflicts):
         ws.append([k, v])
     ws.column_dimensions["A"].width, ws.column_dimensions["B"].width = 34, 40
 
@@ -67,6 +77,8 @@ def write_xlsx(path: Path, rows: list[dict], clusters: list[dict], meta: dict) -
     sheet(wb.create_sheet("Clusters"), CLUSTER_COLUMNS, clusters)
     sheet(wb.create_sheet("Questions"), KEYWORD_COLUMNS, [r for r in rows if r["type"] == "question"])
     sheet(wb.create_sheet("Quick Wins"), KEYWORD_COLUMNS, quick_wins(rows))
+    if conflicts is not None:
+        sheet(wb.create_sheet("Page Conflicts"), CONFLICT_COLUMNS, conflicts)
     wb.save(path)
     return True
 
@@ -82,7 +94,8 @@ def quick_wins(rows: list[dict]) -> list[dict]:
     return out
 
 
-def export_all(out_dir: str | Path, rows: list[dict], clusters: list[dict], meta: dict) -> list[Path]:
+def export_all(out_dir: str | Path, rows: list[dict], clusters: list[dict], meta: dict,
+               conflicts: list[dict] | None = None) -> list[Path]:
     out = Path(out_dir)
     out.mkdir(parents=True, exist_ok=True)
     written = [out / "keywords.csv", out / "clusters.csv", out / "questions.csv", out / "quick_wins.csv"]
@@ -90,6 +103,9 @@ def export_all(out_dir: str | Path, rows: list[dict], clusters: list[dict], meta
     write_csv(written[1], clusters, CLUSTER_COLUMNS)
     write_csv(written[2], [r for r in rows if r["type"] == "question"], KEYWORD_COLUMNS)
     write_csv(written[3], quick_wins(rows), KEYWORD_COLUMNS)
-    if write_xlsx(out / "kws_report.xlsx", rows, clusters, meta):
+    if conflicts is not None:
+        written.append(out / "page_conflicts.csv")
+        write_csv(written[-1], conflicts, CONFLICT_COLUMNS)
+    if write_xlsx(out / "kws_report.xlsx", rows, clusters, meta, conflicts):
         written.append(out / "kws_report.xlsx")
     return written
