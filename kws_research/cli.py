@@ -24,6 +24,8 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("-f", "--seed-file", help="File with one seed per line")
     p.add_argument("-i", "--import", dest="imports", action="append", default=[],
                    help="CSV/TSV export to merge (repeatable): Semrush, Ahrefs, GSC, Keyword Planner...")
+    p.add_argument("-p", "--pages", help="CSV/TSV of existing pages and their target keywords; "
+                   "flags keywords claimed by more than one page")
     p.add_argument("-o", "--out", default=None, help="Output directory (default: output/<timestamp>)")
     p.add_argument("--no-expand", action="store_true", help="Skip Google Autocomplete; only use imports + seeds")
     p.add_argument("--depth", type=int, default=1, help="Autocomplete expansion depth (default 1)")
@@ -49,7 +51,7 @@ def main(argv: list[str] | None = None) -> int:
         print("error: provide --seeds, --seed-file or --import", file=sys.stderr)
         return 2
     out = args.out or f"output/{datetime.now():%Y%m%d-%H%M%S}"
-    run(seeds, out, imports=args.imports, expand=not args.no_expand, depth=args.depth,
+    run(seeds, out, pages=args.pages, imports=args.imports, expand=not args.no_expand, depth=args.depth,
         lang=args.lang, country=args.country, brand_terms=_split(args.brand), negatives=_split(args.exclude),
         cluster_threshold=args.cluster_threshold, min_words=args.min_words, max_words=args.max_words,
         alphabet=not args.no_alphabet, questions=not args.no_questions,

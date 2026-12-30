@@ -71,12 +71,17 @@ def _find_header(rows: list[list[str]]) -> int:
     return 0
 
 
+def read_rows(path: str | Path) -> list[list[str]]:
+    """Rows of a CSV/TSV file, with encoding and delimiter detected."""
+    text = _read_text(Path(path))
+    delimiter = "\t" if text.count("\t") > text.count(",") else ","
+    return list(csv.reader(io.StringIO(text), delimiter=delimiter))
+
+
 def import_export(path: str | Path) -> dict[str, dict]:
     """Import a CSV/TSV keyword export into {keyword: {field: value, "source": filename}}."""
     path = Path(path)
-    text = _read_text(path)
-    delimiter = "\t" if text.count("\t") > text.count(",") else ","
-    rows = list(csv.reader(io.StringIO(text), delimiter=delimiter))
+    rows = read_rows(path)
     if not rows:
         return {}
     h = _find_header(rows)
